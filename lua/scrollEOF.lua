@@ -33,6 +33,20 @@ local function is_disabled()
 end
 
 local function check_eof_scrolloff(ev)
+  if ev ~= nil and ev.event == 'WinNew' then
+    -- During `WinNew` the new window still shows its parent's buffer and window options ('filetype',
+    -- 'diff', 'cursorbind', ...). Scrolling it then acts on the parent's buffer: in diff mode a completion
+    -- menu float drags the parent's cursor along through 'cursorbind', and `disabled_filetypes` sees the
+    -- parent's filetype. Check the window once it is set up, and only if it took the focus.
+    local new_win = vim.api.nvim_get_current_win()
+    vim.schedule(function()
+      if vim.api.nvim_win_is_valid(new_win) and vim.api.nvim_get_current_win() == new_win then
+        check_eof_scrolloff()
+      end
+    end)
+    return
+  end
+
   if is_disabled() then
     return
   end
