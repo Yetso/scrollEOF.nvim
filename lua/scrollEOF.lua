@@ -14,8 +14,8 @@ local function to_set(list)
   return set
 end
 
-local function is_disabled()
-  -- Check if plugin is globally disabled via the `enabled` option
+-- Whether the plugin is off everywhere: through the `enabled` option or the current mode
+local function is_globally_disabled()
   if M.opts.enabled ~= nil then
     local enabled = M.opts.enabled
     if type(enabled) == 'function' then
@@ -28,8 +28,16 @@ local function is_disabled()
   end
 
   return mode_disabled
-    or disabled.filetypes[vim.o.filetype] == true
-    or disabled.buftypes[vim.bo.buftype] == true
+end
+
+-- Whether the buffer of a window (default: the current one) has a disabled filetype or buftype
+local function is_buf_disabled(win)
+  local buf = vim.api.nvim_win_get_buf(win or 0)
+  return disabled.filetypes[vim.bo[buf].filetype] == true or disabled.buftypes[vim.bo[buf].buftype] == true
+end
+
+local function is_disabled()
+  return is_globally_disabled() or is_buf_disabled()
 end
 
 local function check_eof_scrolloff(ev)
@@ -94,8 +102,35 @@ local default_opts = {
   enabled = true,
 }
 
+-- Window variable holding the window-local 'scrolloff' value set by the plugin. A window whose local value
+-- differs from it (e.g. set by a terminal autocmd or a completion menu) is left alone.
+local owned_var = 'scrollEOF_scrolloff'
+
+local function get_local_scrolloff(win)
+  return vim.api.nvim_get_option_value('scrolloff', { win = win, scope = 'local' })
+end
+
+-- A new window copies the local 'scrolloff' of the window it was split from, but not its variables
+local function inherit_owned_scrolloff()
+  local win = vim.api.nvim_get_current_win()
+  local prev = vim.fn.winnr('#')
+  local source
+  if prev ~= 0 then
+    source = vim.fn.win_getid(prev)
+  elseif vim.fn.tabpagenr('#') ~= 0 then
+    -- First window of a new tab page: it comes from the current window of the previous one
+    source = vim.api.nvim_tabpage_get_win(vim.api.nvim_list_tabpages()[vim.fn.tabpagenr('#')])
+  else
+    return
+  end
+  local value = vim.w[source][owned_var]
+  if value ~= nil and value == get_local_scrolloff(win) then
+    vim.w[win][owned_var] = value
+  end
+end
+
 local function vim_resized_cb(ev)
-  if is_disabled() then
+  if is_globally_disabled() then
     return
   end
 
@@ -108,19 +143,32 @@ local function vim_resized_cb(ev)
   end
 
   for _, id in ipairs(win_ids) do
+    if not vim.api.nvim_win_is_valid(id) or vim.api.nvim_win_get_config(id).relative ~= '' or is_buf_disabled(id) then
+      goto continue
+    end
+
+    -- Only change a local value that is unset (-1) or that the plugin set itself
+    local local_scrolloff = get_local_scrolloff(id)
+    if local_scrolloff ~= -1 and local_scrolloff ~= vim.w[id][owned_var] then
+      goto continue
+    end
+
     local win_height = vim.fn.winheight(id)
+    local scrolloff
     if relative_scrolloff > 1 then
-      vim.wo[id].scrolloff = math.floor(win_height / relative_scrolloff)
-      goto continue
+      scrolloff = math.floor(win_height / relative_scrolloff)
+    else
+      local half_win_height = math.floor(win_height / 2)
+      -- The global value: `vim.o` gives the current window's local value, which the plugin may have lowered
+      if vim.go.scrolloff < half_win_height then
+        scrolloff = vim.go.scrolloff
+      else
+        scrolloff = (win_height % 2 == 0 and half_win_height > 0) and half_win_height - 1 or half_win_height
+      end
     end
 
-    local half_win_height = math.floor(win_height / 2)
-    if vim.o.scrolloff < half_win_height then
-      vim.wo[id].scrolloff = vim.o.scrolloff
-      goto continue
-    end
-
-    vim.wo[id].scrolloff = (win_height % 2 == 0 and half_win_height > 0) and half_win_height - 1 or half_win_height
+    vim.wo[id].scrolloff = scrolloff
+    vim.w[id][owned_var] = scrolloff
     ::continue::
   end
 end
@@ -149,6 +197,12 @@ function M.setup(opts)
     callback = function()
       mode_disabled = disabled.modes[vim.api.nvim_get_mode().mode] == true
     end,
+  })
+
+  vim.api.nvim_create_autocmd('WinNew', {
+    group = scrollEOF_group,
+    pattern = M.opts.pattern,
+    callback = inherit_owned_scrolloff,
   })
 
   vim.api.nvim_create_autocmd({ 'WinResized', 'WinEnter' }, {
