@@ -77,17 +77,19 @@ local function check_eof_scrolloff(ev)
   local win_height = vim.fn.winheight(0)
   local win_cur_line = vim.fn.winline()
   local visual_distance_to_eof = win_height - win_cur_line
-  --- FIXME: when global scrolloff is set after Neovim startup to be much higher than winheight, window-local scrolloff somehow sets to -1
   local scrolloff = vim.wo[win_id].scrolloff
 
   if visual_distance_to_eof < scrolloff then
-    -- Without this, `gg` `G` can cause the cursor position to be shown incorrectly
-    if vim.fn.winsaveview().skipcol ~= 0 then
-      vim.fn.winrestview({ skipcol = 0 })
+    -- Move `topline` down by screen lines: a closed fold counts as one line
+    local topline = vim.fn.winsaveview().topline
+    for _ = 1, scrolloff - visual_distance_to_eof do
+      local fold_end = vim.fn.foldclosedend(topline)
+      topline = (fold_end ~= -1 and fold_end or topline) + 1
     end
-    -- Scroll by screen lines (unlike adding to `topline`), so closed folds count as one line
-    local ctrl_e = vim.api.nvim_replace_termcodes('<C-e>', true, false, true)
-    vim.cmd('normal! ' .. (scrolloff - visual_distance_to_eof) .. ctrl_e)
+    vim.fn.winrestview({
+      skipcol = 0, -- Without this, `gg` `G` can cause the cursor position to be shown incorrectly
+      topline = topline,
+    })
   end
 end
 
