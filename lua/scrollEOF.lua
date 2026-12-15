@@ -77,7 +77,9 @@ local function check_eof_scrolloff(ev)
   local win_height = vim.fn.winheight(0)
   local win_cur_line = vim.fn.winline()
   local visual_distance_to_eof = win_height - win_cur_line
-  local scrolloff = vim.wo[win_id].scrolloff
+  -- Nvim never keeps more than half the window above and below the cursor: with a larger value (e.g. the
+  -- global 'scrolloff' in a small float, which the plugin doesn't manage) the check would fire on every move
+  local scrolloff = math.min(vim.wo[win_id].scrolloff, math.floor((win_height - 1) / 2))
 
   if visual_distance_to_eof < scrolloff then
     -- Move `topline` down by screen lines: a closed fold counts as one line
