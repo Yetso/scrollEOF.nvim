@@ -82,11 +82,16 @@ local function check_eof_scrolloff(ev)
   local scrolloff = math.min(vim.wo[win_id].scrolloff, math.floor((win_height - 1) / 2))
 
   if visual_distance_to_eof < scrolloff then
-    -- Move `topline` down by screen lines: a closed fold counts as one line
+    -- Move `topline` down until enough screen rows are scrolled: a wrapped line counts as all of its rows
+    -- and a closed fold as one. Never move it past the cursor line, as that would move the cursor.
     local topline = vim.fn.winsaveview().topline
-    for _ = 1, scrolloff - visual_distance_to_eof do
+    local cursor_line = vim.api.nvim_win_get_cursor(win_id)[1]
+    local rows_left = scrolloff - visual_distance_to_eof
+    while rows_left > 0 and topline < cursor_line do
       local fold_end = vim.fn.foldclosedend(topline)
-      topline = (fold_end ~= -1 and fold_end or topline) + 1
+      local line_end = fold_end ~= -1 and fold_end or topline
+      rows_left = rows_left - vim.api.nvim_win_text_height(win_id, { start_row = topline - 1, end_row = line_end - 1 }).all
+      topline = line_end + 1
     end
     vim.fn.winrestview({
       skipcol = 0, -- Without this, `gg` `G` can cause the cursor position to be shown incorrectly
